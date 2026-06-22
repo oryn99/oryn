@@ -1,0 +1,477 @@
+{
+  "info": {
+    "name": "Oryn API — Complete",
+    "_postman_id": "oryn-complete-collection",
+    "description": "Full Oryn API: Phase 0 (KYC) → Phase 1 (AML, KYB, Policies, Wallets, Risk) → Phase 2 (Profiles, Workflows, Routing, Stellar)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8080" },
+    { "key": "api_key", "value": "" },
+    { "key": "org_id", "value": "" },
+    { "key": "verification_id", "value": "" },
+    { "key": "policy_id", "value": "" },
+    { "key": "workflow_id", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "SETUP",
+      "item": [
+        {
+          "name": "1. Create Organization",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "const res = pm.response.json();",
+            "pm.collectionVariables.set('org_id', res.id);",
+            "pm.test('org created', () => pm.response.to.have.status(201));"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/organizations",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Acme Fintech\"\n}" }
+          }
+        },
+        {
+          "name": "2. Create API Key",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "const res = pm.response.json();",
+            "pm.collectionVariables.set('api_key', res.key);",
+            "pm.test('api key created', () => pm.response.to.have.status(201));",
+            "console.log('SAVE THIS KEY:', res.key);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/apikeys",
+            "body": { "mode": "raw", "raw": "{\n  \"organization_id\": \"{{org_id}}\",\n  \"name\": \"Test Key\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 0 — KYC",
+      "item": [
+        {
+          "name": "3. Start KYC Verification",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "const res = pm.response.json();",
+            "pm.collectionVariables.set('verification_id', res.id);",
+            "pm.test('verification created', () => pm.response.to.have.status(201));",
+            "console.log('Verification ID:', res.id, '| Status:', res.status);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/verifications",
+            "body": { "mode": "raw", "raw": "{\n  \"type\": \"kyc\",\n  \"country\": \"NG\",\n  \"first_name\": \"Kola\",\n  \"last_name\": \"Adeyemi\",\n  \"id_number\": \"00000000001\",\n  \"id_type\": \"BVN\",\n  \"wallet_address\": \"GABC1234567890STELLAR\"\n}" }
+          }
+        },
+        {
+          "name": "4. Get Verification",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('verification found', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Status:', res.status, '| Decision:', res.decision, '| Risk:', res.risk_score);"
+          ]}}],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/verifications/{{verification_id}}"
+          }
+        },
+        {
+          "name": "5. Simulate Smile ID Webhook",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('webhook accepted', () => pm.response.to.have.status(200));"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Smile-Signature", "value": "test-signature" }
+            ],
+            "url": "{{base_url}}/webhooks/smileid",
+            "body": { "mode": "raw", "raw": "{\n  \"SmileJobID\": \"1000000039\",\n  \"result_code\": \"0810\",\n  \"result_text\": \"Approved\",\n  \"actions\": {\n    \"Liveness_Check\": \"Passed\",\n    \"Selfie_To_ID_Face_Comparison\": \"Passed\",\n    \"Document_Check\": \"Passed\"\n  }\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 1 — AML",
+      "item": [
+        {
+          "name": "6. Run AML Check (Clean)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('aml check completed', () => pm.response.to.have.status(201));",
+            "const res = pm.response.json();",
+            "console.log('AML Decision:', res.decision, '| Risk:', res.risk_score, '| Flags:', JSON.stringify(res.flags));"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/aml/checks",
+            "body": { "mode": "raw", "raw": "{\n  \"full_name\": \"John Doe\",\n  \"country\": \"NG\"\n}" }
+          }
+        },
+        {
+          "name": "7. Run AML Check (High Risk Name)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/aml/checks",
+            "body": { "mode": "raw", "raw": "{\n  \"full_name\": \"Muammar Gaddafi\",\n  \"country\": \"LY\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 1 — KYB",
+      "item": [
+        {
+          "name": "8. Verify Business",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('kyb check completed', () => pm.response.to.have.status(201));",
+            "const res = pm.response.json();",
+            "console.log('KYB Decision:', res.decision, '| Risk:', res.risk_score);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/kyb/checks",
+            "body": { "mode": "raw", "raw": "{\n  \"business_name\": \"Dayfi Technologies\",\n  \"country\": \"NG\",\n  \"registration_number\": \"RC1234567\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 1 — POLICIES",
+      "item": [
+        {
+          "name": "9. Create Policy",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "const res = pm.response.json();",
+            "pm.collectionVariables.set('policy_id', res.id);",
+            "pm.test('policy created', () => pm.response.to.have.status(201));"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/policies",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Nigeria High Risk Rule\",\n  \"country\": \"NG\",\n  \"amount_gt\": 1000,\n  \"action\": \"require_enhanced_kyc\"\n}" }
+          }
+        },
+        {
+          "name": "10. List Policies",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/policies"
+          }
+        },
+        {
+          "name": "11. Evaluate Policy (triggers)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('policy evaluated', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Triggered:', res.Triggered, '| Action:', res.Action);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/policies/evaluate",
+            "body": { "mode": "raw", "raw": "{\n  \"country\": \"NG\",\n  \"amount_gt\": 1500\n}" }
+          }
+        },
+        {
+          "name": "12. Evaluate Policy (no trigger)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/policies/evaluate",
+            "body": { "mode": "raw", "raw": "{\n  \"country\": \"GH\",\n  \"amount_gt\": 500\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 1 — WALLETS",
+      "item": [
+        {
+          "name": "13. Link Wallet",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/wallets",
+            "body": { "mode": "raw", "raw": "{\n  \"address\": \"GABC1234567890STELLAR\",\n  \"network\": \"stellar\",\n  \"identity_id\": \"{{verification_id}}\"\n}" }
+          }
+        },
+        {
+          "name": "14. Get Wallet Status",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/wallets/GABC1234567890STELLAR"
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 1 — RISK & USAGE",
+      "item": [
+        {
+          "name": "15. Composite Risk Score (Low Risk)",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('risk score returned', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Score:', res.score, '| Level:', res.level);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/risk/score",
+            "body": { "mode": "raw", "raw": "{\n  \"kyc_score\": 15,\n  \"aml_score\": 5,\n  \"kyb_score\": 10\n}" }
+          }
+        },
+        {
+          "name": "16. Composite Risk Score (High Risk)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/risk/score",
+            "body": { "mode": "raw", "raw": "{\n  \"kyc_score\": 85,\n  \"aml_score\": 95\n}" }
+          }
+        },
+        {
+          "name": "17. Usage Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/usage"
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 2 — IDENTITY PROFILES",
+      "item": [
+        {
+          "name": "18. Create Identity Profile",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('profile created', () => pm.response.to.have.status(201));",
+            "const res = pm.response.json();",
+            "console.log('Profile ID:', res.id, '| Allowed:', res.allowed);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/profiles",
+            "body": { "mode": "raw", "raw": "{\n  \"external_id\": \"user_kola_001\"\n}" }
+          }
+        },
+        {
+          "name": "19. Update Profile Signals",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('profile updated', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Composite Score:', res.composite_score, '| Level:', res.risk_level, '| Allowed:', res.allowed);"
+          ]}}],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/profiles/user_kola_001",
+            "body": { "mode": "raw", "raw": "{\n  \"kyc_status\": \"approved\",\n  \"kyc_score\": 15,\n  \"aml_status\": \"pass\",\n  \"aml_score\": 5\n}" }
+          }
+        },
+        {
+          "name": "20. Get Full Compliance Profile",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('profile found', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('KYC:', res.kyc_status, '| AML:', res.aml_status, '| Allowed:', res.allowed);"
+          ]}}],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/profiles/user_kola_001"
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 2 — WORKFLOWS",
+      "item": [
+        {
+          "name": "21. Create Workflow",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "const res = pm.response.json();",
+            "pm.collectionVariables.set('workflow_id', res.id);",
+            "pm.test('workflow created', () => pm.response.to.have.status(201));",
+            "console.log('Workflow ID:', res.id);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/workflows",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Standard Onboarding\",\n  \"steps\": [\n    { \"type\": \"aml\", \"config\": {} },\n    { \"type\": \"kyb\", \"config\": {} }\n  ]\n}" }
+          }
+        },
+        {
+          "name": "22. Execute Workflow",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('workflow executed', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Final Decision:', res.final_decision, '| Steps Run:', res.current_step);"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/workflows/execute",
+            "body": { "mode": "raw", "raw": "{\n  \"workflow_id\": \"{{workflow_id}}\",\n  \"external_id\": \"user_kola_001\",\n  \"country\": \"NG\",\n  \"full_name\": \"Kola Adeyemi\",\n  \"id_number\": \"RC1234567\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 2 — ROUTING",
+      "item": [
+        {
+          "name": "23. Set Provider Route",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/routing/routes",
+            "body": { "mode": "raw", "raw": "{\n  \"country\": \"NG\",\n  \"provider\": \"smileid\",\n  \"priority\": 1\n}" }
+          }
+        },
+        {
+          "name": "24. List Routes",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/routing/routes"
+          }
+        },
+        {
+          "name": "25. Resolve Provider for Country",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('provider resolved', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Country:', res.country, '| Provider:', res.provider);"
+          ]}}],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": {
+              "raw": "{{base_url}}/routing/resolve?country=NG",
+              "query": [{ "key": "country", "value": "NG" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "PHASE 2 — STELLAR",
+      "item": [
+        {
+          "name": "26. Add Wallet Monitor",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{api_key}}" }
+            ],
+            "url": "{{base_url}}/stellar/monitors",
+            "body": { "mode": "raw", "raw": "{\n  \"wallet_address\": \"GABC1234567890STELLAR\",\n  \"network\": \"stellar\"\n}" }
+          }
+        },
+        {
+          "name": "27. Scan Wallet for Suspicious Transactions",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('scan completed', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Flagged:', res.flagged_count, 'transactions');"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/stellar/scan/GABC1234567890STELLAR"
+          }
+        },
+        {
+          "name": "28. Get Flagged Transactions",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": "{{base_url}}/stellar/flagged/GABC1234567890STELLAR"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AUDIT",
+      "item": [
+        {
+          "name": "29. Get Audit Events",
+          "event": [{ "listen": "test", "script": { "exec": [
+            "pm.test('audit events returned', () => pm.response.to.have.status(200));",
+            "const res = pm.response.json();",
+            "console.log('Total audit events:', res.count);"
+          ]}}],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{api_key}}" }],
+            "url": {
+              "raw": "{{base_url}}/audit-events?limit=50",
+              "query": [{ "key": "limit", "value": "50" }]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

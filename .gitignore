@@ -1,0 +1,6 @@
+.env
+*.env
+oryn
+/vendor
+*.log
+.DS_Store
