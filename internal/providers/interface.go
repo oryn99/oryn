@@ -22,10 +22,17 @@ type ProviderResult struct {
 	Raw           string // raw JSON from provider, stored for audit
 }
 
+// StartVerificationResult is returned when a provider accepts a verification job.
+// SyncResult is populated when the provider returns a final result in the same response.
+type StartVerificationResult struct {
+	ProviderJobID string
+	SyncResult    *ProviderResult
+}
+
 // IdentityProvider is the interface every provider adapter must implement.
 // Oryn business logic only depends on this interface — never on Smile ID directly.
 type IdentityProvider interface {
-	StartVerification(ctx context.Context, req VerificationRequest) (string, error) // returns provider job ID
+	StartVerification(ctx context.Context, req VerificationRequest) (*StartVerificationResult, error)
 	GetResult(ctx context.Context, providerJobID string) (*ProviderResult, error)
 	ValidateWebhookSignature(payload []byte, signature string) error
 	ParseWebhookEvent(payload []byte) (*ProviderResult, error)

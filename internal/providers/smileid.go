@@ -45,7 +45,7 @@ func (s *SmileIDProvider) generateSignature(timestamp string) string {
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func (s *SmileIDProvider) StartVerification(ctx context.Context, req VerificationRequest) (string, error) {
+func (s *SmileIDProvider) StartVerification(ctx context.Context, req VerificationRequest) (*StartVerificationResult, error) {
 	// Smile ID requires millisecond precision timestamp
 	timestamp := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	signature := s.generateSignature(timestamp)
@@ -69,7 +69,7 @@ func (s *SmileIDProvider) StartVerification(ctx context.Context, req Verificatio
 
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("smileid: marshal payload: %w", err)
+		return nil, fmt.Errorf("smileid: marshal payload: %w", err)
 	}
 
 	log.Printf("smileid: timestamp=%q signature=%q", timestamp, signature[:16])
@@ -77,35 +77,39 @@ func (s *SmileIDProvider) StartVerification(ctx context.Context, req Verificatio
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, smileIDBaseURL+"/id_verification", bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("smileid: build request: %w", err)
+		return nil, fmt.Errorf("smileid: build request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	resp, err := s.httpClient.Do(httpReq)
 	if err != nil {
-		return "", fmt.Errorf("smileid: http request: %w", err)
+		return nil, fmt.Errorf("smileid: http request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("smileid: read response: %w", err)
+		return nil, fmt.Errorf("smileid: read response: %w", err)
 	}
 
 	log.Printf("smileid: response status=%d body=%s", resp.StatusCode, string(respBody))
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("smileid: unexpected status %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("smileid: unexpected status %d: %s", resp.StatusCode, string(respBody))
 	}
 
-	var result struct {
-		SmileJobID string `json:"SmileJobID"`
-	}
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return "", fmt.Errorf("smileid: parse response: %w", err)
+	parsed, err := parseSmileIDResult(respBody)
+	if err != nil {
+		return nil, fmt.Errorf("smileid: parse response: %w", err)
 	}
 
-	return result.SmileJobID, nil
+	startResult := &StartVerificationResult{ProviderJobID: parsed.ProviderJobID}
+	if isSmileIDFinalResult(respBody) {
+		log.Printf("smileid: sync final result job_id=%s result_code=%s", parsed.ProviderJobID, parsed.ResultCode)
+		startResult.SyncResult = parsed
+	}
+
+	return startResult, nil
 }
 
 func (s *SmileIDProvider) GetResult(ctx context.Context, providerJobID string) (*ProviderResult, error) {
@@ -113,6 +117,14 @@ func (s *SmileIDProvider) GetResult(ctx context.Context, providerJobID string) (
 }
 
 func (s *SmileIDProvider) ValidateWebhookSignature(payload []byte, signature string) error {
+	// Sandbox: skip validation when webhook secret is not configured.
+	if s.WebhookSecret == "" {
+		return nil
+	}
+	if signature == "" {
+		return fmt.Errorf("smileid: missing webhook signature")
+	}
+
 	mac := hmac.New(sha256.New, []byte(s.WebhookSecret))
 	mac.Write(payload)
 	expected := hex.EncodeToString(mac.Sum(nil))
@@ -123,20 +135,55 @@ func (s *SmileIDProvider) ValidateWebhookSignature(payload []byte, signature str
 }
 
 func (s *SmileIDProvider) ParseWebhookEvent(payload []byte) (*ProviderResult, error) {
+	result, err := parseSmileIDResult(payload)
+	if err != nil {
+		return nil, fmt.Errorf("smileid: parse webhook: %w", err)
+	}
+	return result, nil
+}
+
+func isSmileIDFinalResult(payload []byte) bool {
 	var event struct {
-		SmileJobID string            `json:"SmileJobID"`
-		ResultCode string            `json:"result_code"`
-		ResultText string            `json:"result_text"`
-		Actions    map[string]string `json:"actions"`
+		IsFinalResult string `json:"IsFinalResult"`
 	}
 	if err := json.Unmarshal(payload, &event); err != nil {
-		return nil, fmt.Errorf("smileid: parse webhook: %w", err)
+		return false
+	}
+	return event.IsFinalResult == "true"
+}
+
+func parseSmileIDResult(payload []byte) (*ProviderResult, error) {
+	var event struct {
+		SmileJobID string            `json:"SmileJobID"`
+		ResultCode string            `json:"ResultCode"`
+		ResultText string            `json:"ResultText"`
+		Actions    map[string]string `json:"Actions"`
+	}
+	if err := json.Unmarshal(payload, &event); err != nil {
+		return nil, err
+	}
+	if event.SmileJobID == "" {
+		return nil, fmt.Errorf("missing SmileJobID")
 	}
 	return &ProviderResult{
 		ProviderJobID: event.SmileJobID,
 		ResultCode:    event.ResultCode,
 		ResultText:    event.ResultText,
 		Actions:       event.Actions,
-		Raw:           string(payload),
+		Raw:           stripSmileIDPhoto(string(payload)),
 	}, nil
+}
+
+// stripSmileIDPhoto removes the base64 photo from stored raw payloads.
+func stripSmileIDPhoto(raw string) string {
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return raw
+	}
+	delete(data, "Photo")
+	stripped, err := json.Marshal(data)
+	if err != nil {
+		return raw
+	}
+	return string(stripped)
 }

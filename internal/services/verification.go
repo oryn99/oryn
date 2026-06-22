@@ -62,7 +62,7 @@ func (s *VerificationService) Create(ctx context.Context, input CreateVerificati
 		IDType:    input.IDType,
 	}
 
-	providerJobID, err := s.provider.StartVerification(ctx, providerReq)
+	startResult, err := s.provider.StartVerification(ctx, providerReq)
 	if err != nil {
 		// Update to failed but don't lose the record
 		s.db.ExecContext(ctx, `UPDATE verifications SET status=$1, updated_at=$2 WHERE id=$3`,
@@ -74,14 +74,21 @@ func (s *VerificationService) Create(ctx context.Context, input CreateVerificati
 	// Update with provider job ID and mark as called
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE verifications SET status=$1, provider_job_id=$2, updated_at=$3 WHERE id=$4
-	`, models.StatusProviderCalled, providerJobID, time.Now().UTC(), id)
+	`, models.StatusProviderCalled, startResult.ProviderJobID, time.Now().UTC(), id)
 	if err != nil {
 		return nil, fmt.Errorf("verification: update provider job id: %w", err)
 	}
 
 	s.audit.Log(ctx, input.OrganizationID, "verification.provider_called", id, map[string]interface{}{
-		"provider_job_id": providerJobID,
+		"provider_job_id": startResult.ProviderJobID,
 	})
+
+	// Some providers (e.g. Smile ID ID verification) return final results synchronously.
+	if startResult.SyncResult != nil {
+		if err := s.finalizeVerification(ctx, id, input.OrganizationID, startResult.SyncResult, "verification.sync_result_received"); err != nil {
+			return nil, fmt.Errorf("verification: finalize sync result: %w", err)
+		}
+	}
 
 	return s.GetByID(ctx, input.OrganizationID, id)
 }
@@ -148,32 +155,33 @@ func (s *VerificationService) HandleWebhook(ctx context.Context, payload []byte,
 		return fmt.Errorf("webhook: lookup: %w", err)
 	}
 
-	s.audit.Log(ctx, orgID, "verification.webhook_received", verificationID, map[string]interface{}{
+	return s.finalizeVerification(ctx, verificationID, orgID, result, "verification.webhook_received")
+}
+
+func (s *VerificationService) finalizeVerification(ctx context.Context, verificationID, orgID string, result *providers.ProviderResult, auditEvent string) error {
+	s.audit.Log(ctx, orgID, auditEvent, verificationID, map[string]interface{}{
 		"provider_job_id": result.ProviderJobID,
 		"result_code":     result.ResultCode,
 	})
 
-	// Run deterministic decision engine
 	decision, riskScore := Evaluate(result)
 
-	// Persist result
 	resultID := uuid.NewString()
-	_, err = s.db.ExecContext(ctx, `
+	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO verification_results (id, verification_id, provider_raw, decision, risk_score)
 		VALUES ($1, $2, $3, $4, $5)
 	`, resultID, verificationID, result.Raw, string(decision), riskScore)
 	if err != nil {
-		return fmt.Errorf("webhook: insert result: %w", err)
+		return fmt.Errorf("verification: insert result: %w", err)
 	}
 
-	// Update verification to completed
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE verifications
 		SET status=$1, decision=$2, risk_score=$3, updated_at=$4
 		WHERE id=$5
 	`, models.StatusCompleted, string(decision), riskScore, time.Now().UTC(), verificationID)
 	if err != nil {
-		return fmt.Errorf("webhook: update verification: %w", err)
+		return fmt.Errorf("verification: update verification: %w", err)
 	}
 
 	s.audit.Log(ctx, orgID, "verification.decision_made", verificationID, map[string]interface{}{

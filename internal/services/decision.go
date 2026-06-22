@@ -14,12 +14,14 @@ func Evaluate(result *providers.ProviderResult) (models.Decision, int) {
 	// 0822 = Rejected (ID invalid)
 	// 0823 = Rejected (name mismatch)
 	// 1010 = Processing (not yet complete)
+	// 1012 = ID Number Validated (sync ID verification success)
+	// 1013 = Unable to validate ID - Not Found
 
 	switch result.ResultCode {
-	case "0810":
+	case "0810", "1012":
 		return models.DecisionApproved, computeRiskScore(result, 15)
 
-	case "0820", "0822", "0823":
+	case "0820", "0822", "0823", "1013":
 		return models.DecisionRejected, computeRiskScore(result, 85)
 
 	default:
